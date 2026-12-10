@@ -20,7 +20,8 @@ library(abind)
 library(rje)
 library(ggplot2)
 library(malariaAtlas)
-library(sp)
+library(future)
+library(sf)
 
 ## Plot defaults
 theme_set(theme_minimal(base_size=14))
@@ -53,59 +54,32 @@ output.raster.filename <- 'travel.times.tif'
 USA.shp <- readRDS("gadm36_USA_1_sp.rds")
 analysis.shp <- USA.shp[USA.shp@data$NAME_1=="Colorado",]
 plot(analysis.shp, main="Shape for Clipping")
+analysis_sf <- st_as_sf(analysis.shp)
+st_crs(analysis_sf) <- 4326
 
 ## Friction:
 
 # Extract friction surface, clipped to shapefile
-friction <- malariaAtlas::getRaster(surface = "A global friction surface enumerating land-based travel speed for a nominal year 2015",
-                                    shp = analysis.shp)
-malariaAtlas::autoplot_MAPraster(friction)
+friction <- malariaAtlas::getRaster(dataset_id = "Accessibility__202001_Global_Motorized_Friction_Surface", 
+                                    shp = analysis_sf)
+autoplot(friction)
 
-# Make and geocorrect the transition matrix (i.e., the graph)
-T <- gdistance::transition(friction, function(x) 1/mean(x), 8) # RAM intensive, can be very slow for large areas
-T.GC <- gdistance::geoCorrection(T)                    
+## Create travel cost matrix from friction surface using terra
+airports <- cbind(lon = c(-104.6732, -104.7008),
+                  lat = c(39.8617, 38.8058))
 
+f <- friction[[1]]
 
-## Point locations
-point.locations <- read.csv(file = points.filename)
-names(point.locations) <- c("X_COORD", "Y_COORD", "name")
+# points: two-column matrix of lon/lat for your destinations
+cells <- terra::cellFromXY(f, airports)
+stopifnot(!anyNA(cells))   # all points must fall within the raster
 
-# Keep only point coordinates within the shapefile bounds
-coordinates(point.locations) <- ~ X_COORD + Y_COORD
-proj4string(point.locations) <- proj4string(analysis.shp)
-overlap <- over(point.locations, analysis.shp)
-point.locations <- point.locations[!is.na(overlap$GID_0),] # todo: change back to overlap$gid when moving back to malariaAtlas shapefile
+f[cells] <- -1             # flag destinations with a value friction never takes
 
-# Convert coordinates to a matrix for the accessibility function
-points <- as.matrix(point.locations@coords) 
+access <- terra::costDist(f, target = -1, scale = 1, maxiter = 500)
 
-
-## Accessibility
-# Run the accumulated cost algorithm to make the accessibility map
-access.raster <- gdistance::accCost(T.GC, points)
-
-# Plot the resulting raster, overlaid with point locations
-p <- malariaAtlas::autoplot_MAPraster(access.raster, 
-                        shp_df=analysis.shp, printed=F)
-full_plot <- p[[1]] + 
-             geom_point(data=data.frame(point.locations@coords), 
-                                 aes(x=X_COORD, y=Y_COORD)) +
-             scale_fill_gradientn(colors=rev(rje::cubeHelix(gamma=1.0, 
-                                                            start=1.5, 
-                                                            r=-1.0, 
-                                                            hue=1.5, 
-                                                            n=16)), 
-                                  name="Minutes \n of Travel") + 
-             ggtitle("Travel Time to Most Accessible Peak") +
-             theme(axis.text=element_blank(),
-                   panel.border=element_rect(fill=NA, color="white"))
-plot(full_plot) 
+plot(access)
+points(airports)
 
 
-## Save Outputs
-saveRDS(T, T.filename)
-saveRDS(T.GC, T.GC.filename)
-writeRaster(access.raster, output.raster.filename, overwrite=TRUE)
-png("travel_times.png", width=10, height=6, units="in", res=120)
-  print(full_plot)
-graphics.off()
+
