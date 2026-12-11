@@ -11,6 +11,9 @@ require(here)
 require(rnaturalearth)
 require(sf)
 require(terra)
+require(tidyterra)
+require(scico)
+require(jsonlite)
 
 options(scipen = 99)
 
@@ -39,7 +42,6 @@ friction <- malariaAtlas::getRaster(dataset_id = "Accessibility__202001_Global_M
                                     shp = boundary)
 autoplot(friction)
 
-
 f <- friction[[1]]
 
 # points: two-column matrix of lon/lat for your destinations
@@ -53,4 +55,63 @@ access <- terra::costDist(f, target = -1, scale = 1, maxiter = 500)
 plot(access)
 points(airports)
 
-## CONTINUE HERE: NEED TO ADD POPULATION LAYER AND CREATE TRAVEL PROPENSITY INDEX (E.G. POPULATION * 1/TRAVEL TIME)
+################################################################################
+## GET POPULATION DATA
+################################################################################
+## get list of datasets for South Africa from worldpop.org
+## the Global2 (R2025A) series has annual estimates for 2015 to 2030.
+year <- 2026   # any year from 2015 to 2030
+country_code <- "ZAF"
+country_code2 <- str_to_lower(country_code)
+
+url <- sprintf(
+  "https://data.worldpop.org/GIS/Population/Global_2015_2030/R2025A/%d/%s/v1/1km_ua/constrained/%s_pop_%d_CN_1km_R2025A_UA_v1.tif",
+  year, country_code, country_code2, year
+)
+
+## download temporary file
+outfile <- sprintf("%s_pop_%d_1km.tif", country_code2, year)
+
+options(timeout = 3600)
+download.file(url, outfile, mode = "wb")
+
+## load from temporary file
+pop <- rast(outfile)
+
+## set common CRS and crop to country boundary
+co <- project(vect(boundary), crs(pop))
+pop_co <- mask(crop(pop, co), co)
+
+## plot
+plot(pop_co)
+
+################################################################################
+## POPULATION-WEIGHTED ACCESSIBILITY INDEX
+################################################################################
+## calculate inverse travel time
+inv_access <- 1 / access
+
+## deal with Inf values
+## for airport cells, travel time can be 0 and inverse Inf, set to 1/(travel time + 1)
+c(
+  inf = global(is.infinite(inv_access), "sum", na.rm = TRUE)[[1]],
+  na  = global(is.na(inv_access), "sum")[[1]],
+  ok  = global(is.finite(inv_access), "sum", na.rm = TRUE)[[1]]
+)
+
+inv_access[is.infinite(inv_access)] <- 1 / (access + 1)
+
+## multiply cell population by inverse travel time
+access_idx <- inv_access * pop_co
+
+## normalized index (all cells sum to 1)
+access_idx_norm <- access_idx / global(access_idx, "sum", na.rm = TRUE)[[1]]
+
+ggplot() +
+  geom_spatraster(data = access_idx_norm, show.legend = FALSE) +
+  scale_fill_scico(palette = "lajolla", direction = -1, na.value = "white") +
+  geom_spatvector(data = boundary, fill = NA, colour = "black", linewidth = 0.5) +
+  theme_minimal() +
+  theme(
+    panel.grid = element_blank()
+  )
