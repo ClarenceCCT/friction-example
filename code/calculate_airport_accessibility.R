@@ -1,6 +1,7 @@
-## example travel time to Johannesburg airport
+## code to estimate proportion of travellers originating from a radius of certain distance from 
+## user-defined airport 
 ## CCT
-## 2026-12-10
+## 2026-12-14
 
 ################################################################################
 ## PRELIMINARIES
@@ -14,6 +15,8 @@ require(terra)
 require(tidyterra)
 require(scico)
 require(jsonlite)
+require(countrycode)
+require(extrafont)
 
 options(scipen = 99)
 
@@ -22,16 +25,16 @@ options(scipen = 99)
 ## LOAD DATA
 ################################################################################
 ## shape file for South Africa
-my_country <- "South Africa"
+#my_country <- "South Africa"
 
 boundary <- ne_countries(country = my_country, scale = "large", returnclass = "sf")
 
 ## define airports
-airport_codes <- c("JNB")
+#airport_codes <- c("JNB")
 
 my_airports <- read.csv(curl::curl("https://davidmegginson.github.io/ourairports-data/airports.csv")) |> 
   janitor::clean_names() |> 
-    filter(iata_code %in% airport_codes)
+  filter(iata_code %in% airport_codes)
 
 airport_coords <- cbind(my_airports$longitude_deg[1], my_airports$latitude_deg[1])
 
@@ -40,7 +43,7 @@ airport_coords <- cbind(my_airports$longitude_deg[1], my_airports$latitude_deg[1
 ################################################################################
 friction <- malariaAtlas::getRaster(dataset_id = "Accessibility__202001_Global_Motorized_Friction_Surface", 
                                     shp = boundary)
-autoplot(friction)
+#autoplot(friction)
 
 f <- friction[[1]]
 
@@ -52,8 +55,8 @@ f[cells] <- -1             # flag destinations with a value friction never takes
 
 access <- terra::costDist(f, target = -1, scale = 1, maxiter = 500)
 
-plot(access)
-points(airports)
+#plot(access)
+#points(airports)
 
 ################################################################################
 ## GET POPULATION DATA
@@ -61,7 +64,7 @@ points(airports)
 ## get list of datasets for South Africa from worldpop.org
 ## the Global2 (R2025A) series has annual estimates for 2015 to 2030.
 year <- 2026   # any year from 2015 to 2030
-country_code <- "ZAF"
+country_code <- countrycode(my_country, origin = "country.name", destination = "iso3c") 
 country_code2 <- str_to_lower(country_code)
 
 url <- sprintf(
@@ -83,7 +86,7 @@ co <- project(vect(boundary), crs(pop))
 pop_co <- mask(crop(pop, co), co)
 
 ## plot
-plot(pop_co)
+#plot(pop_co)
 
 ################################################################################
 ## POPULATION-WEIGHTED ACCESSIBILITY INDEX
@@ -102,17 +105,26 @@ c(
 inv_access[is.infinite(inv_access)] <- 1 / (access + 1)
 
 ## multiply cell population by inverse travel time
-access_idx <- inv_access * pop_co
+pop_match <- resample(pop_co, inv_access, method = "near") # ensure extents match
+access_idx <- inv_access * pop_match
 
 ## normalized index (all cells sum to 1)
 access_idx_norm <- access_idx / global(access_idx, "sum", na.rm = TRUE)[[1]]
 
+plot_title <- paste0(my_country, ": ", airport_codes, " airport")
+plot_subtitle <- paste0("Estimated proportion of air travellers originating from each 1km cell")
+
 ggplot() +
-  geom_spatraster(data = access_idx_norm, show.legend = FALSE) +
-  scale_fill_scico(palette = "lajolla", direction = -1, na.value = "white") +
+  geom_spatraster(data = access_idx_norm, show.legend = TRUE) +
+  scale_fill_scico(palette = "acton", direction = -1, na.value = "white") +
   geom_spatvector(data = boundary, fill = NA, colour = "black", linewidth = 0.5) +
   theme_minimal() +
+  labs(
+    title = plot_title,
+    subtitle = plot_subtitle
+  ) +
   theme(
+    text = element_text(family = "Lato"),
     panel.grid = element_blank()
   )
 
@@ -123,7 +135,7 @@ ggplot() +
 pt <- vect(airport_coords, crs = "EPSG:4326")
 
 ## set radius
-radius_m <- 100000 # in metres
+radius_m <- my_radius # in metres
 buf <- buffer(pt, width = radius_m, quadsegs = 90) 
 # note that buffer measures width in metres along Earth's surface (not degrees)
 # quadsegs determins the number of linear segments used to approximate each quarter of a circle
@@ -134,4 +146,8 @@ vals <- extract(access_idx_norm, buf, exact = TRUE) # columns: ID, <layer>, frac
 
 ## calculate proportion of travel expected to be accounted for by population within radius
 radius_prop <- sum(vals[[2]] * vals$fraction, na.rm = TRUE)
-radius_prop # 85% of travel expected within 100km of JNB (75% within 50km)
+travel_p <- paste0(as.character(round(radius_prop * 100, 1)), "%")
+radius_km <- radius_m / 1000
+print(paste(travel_p, "of air travellers estimated to originate from within a" , radius_km, "radius of", airport_codes, "airport")) # 85% of travel expected within 100km of JNB (75% within 50km)
+
+      
