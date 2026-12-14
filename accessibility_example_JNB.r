@@ -115,3 +115,23 @@ ggplot() +
   theme(
     panel.grid = element_blank()
   )
+
+################################################################################
+## SUM INDEX VALUES WITHIN DEFINED RADIUS OF JNB
+################################################################################
+## create spatial vector for airport coordinates
+pt <- vect(airport_coords, crs = "EPSG:4326")
+
+## set radius
+radius_m <- 100000 # in metres
+buf <- buffer(pt, width = radius_m, quadsegs = 90) 
+# note that buffer measures width in metres along Earth's surface (not degrees)
+# quadsegs determins the number of linear segments used to approximate each quarter of a circle
+# e.g. quadsegs = 90 means a polygon of 4 * 90 = 360 sides is used to approximate a circle of radius = radius_m
+
+## extract dataframe of values within radius - for cells at the boundary, values are proportionate to fraction within radius
+vals <- extract(access_idx_norm, buf, exact = TRUE) # columns: ID, <layer>, fraction
+
+## calculate proportion of travel expected to be accounted for by population within radius
+radius_prop <- sum(vals[[2]] * vals$fraction, na.rm = TRUE)
+radius_prop # 85% of travel expected within 100km of JNB (75% within 50km)
