@@ -16,7 +16,7 @@ require(scico)
 require(jsonlite)
 
 options(scipen = 99)
-
+source(here("code", "pop_functions.R"))
 
 ################################################################################
 ## LOAD DATA
@@ -53,37 +53,47 @@ f[cells] <- -1             # flag destinations with a value friction never takes
 access <- terra::costDist(f, target = -1, scale = 1, maxiter = 500)
 
 plot(access)
-points(airports)
+points(airport_coords)
 
 ################################################################################
-## GET POPULATION DATA
+## GET POPULATION DATA: DIRECT DOWNLOAD FROM WORLDPOP
 ################################################################################
 ## get list of datasets for South Africa from worldpop.org
 ## the Global2 (R2025A) series has annual estimates for 2015 to 2030.
-year <- 2026   # any year from 2015 to 2030
-country_code <- "ZAF"
-country_code2 <- str_to_lower(country_code)
+# year <- 2026   # any year from 2015 to 2030
+# country_code <- "ZAF"
+# country_code2 <- str_to_lower(country_code)
+# 
+# url <- sprintf(
+#   "https://data.worldpop.org/GIS/Population/Global_2015_2030/R2025A/%d/%s/v1/1km_ua/constrained/%s_pop_%d_CN_1km_R2025A_UA_v1.tif",
+#   year, country_code, country_code2, year
+# )
+# 
+# ## download temporary file
+# outfile <- sprintf("%s_pop_%d_1km.tif", country_code2, year)
+# 
+# options(timeout = 3600)
+# download.file(url, outfile, mode = "wb")
+# 
+# ## load from temporary file
+# pop <- rast(outfile)
+# 
+# ## set common CRS and crop to country boundary
+# co <- project(vect(boundary), crs(pop))
+# pop_co <- mask(crop(pop, co), co)
+# 
+# ## plot
+# plot(pop_co)
 
-url <- sprintf(
-  "https://data.worldpop.org/GIS/Population/Global_2015_2030/R2025A/%d/%s/v1/1km_ua/constrained/%s_pop_%d_CN_1km_R2025A_UA_v1.tif",
-  year, country_code, country_code2, year
-)
-
-## download temporary file
-outfile <- sprintf("%s_pop_%d_1km.tif", country_code2, year)
-
-options(timeout = 3600)
-download.file(url, outfile, mode = "wb")
-
-## load from temporary file
-pop <- rast(outfile)
+################################################################################
+## GET POPULATION DATA: USING DOWNLOADED TIF FILE
+################################################################################
+## use custom function to get population data for country
+pop <- get_pop_index(my_country)
 
 ## set common CRS and crop to country boundary
 co <- project(vect(boundary), crs(pop))
 pop_co <- mask(crop(pop, co), co)
-
-## plot
-plot(pop_co)
 
 ################################################################################
 ## POPULATION-WEIGHTED ACCESSIBILITY INDEX
@@ -102,7 +112,8 @@ c(
 inv_access[is.infinite(inv_access)] <- 1 / (access + 1)
 
 ## multiply cell population by inverse travel time
-access_idx <- inv_access * pop_co
+pop_match <- resample(pop_co, inv_access, method = "near") # ensure extents match
+access_idx <- inv_access * pop_match
 
 ## normalized index (all cells sum to 1)
 access_idx_norm <- access_idx / global(access_idx, "sum", na.rm = TRUE)[[1]]
